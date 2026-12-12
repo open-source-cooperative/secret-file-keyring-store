@@ -19,7 +19,7 @@
 //!
 //! For example, the following is a decrypted payload containing a single record:
 //!
-//! 
+//!
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
