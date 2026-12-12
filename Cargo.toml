@@ -28,6 +28,12 @@ fastrand = "2"
 regex = "1"
 sscanf = "0.5"
 
+# Used only by examples/flatpak.rs. ashpd 0.14 requires Rust 1.89, above this
+# crate's rust-version, so stay on 0.13 until the MSRV moves.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+ashpd = { version = "0.13", default-features = false, features = ["secret", "tokio"] }
+tokio = { version = "1", features = ["macros", "rt"] }
+
 [lints.rust]
 unreachable_pub = "warn"
 
