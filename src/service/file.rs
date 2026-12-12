@@ -1,5 +1,25 @@
 //! Encrypted file service.
-
+//!
+//! # Store format
+//!
+//! The file contains a JSON object with the following fields (format version 1):
+//!
+//! | Field | Format | Meaning |
+//! | --- | --- | --- |
+//! | `version` | Unsigned 32-bit integer | Store format version, currently `1`. |
+//! | `next_id` | Unsigned 64-bit integer | ID to assign to the next record. |
+//! | `salt` | Base64 string encoding 16 bytes | Random salt generated when the store is first created. |
+//! | `nonce` | Base64 string encoding 24 bytes | Random nonce generated on every write. |
+//! | `ciphertext` | Base64 string | Encrypted records followed by the Poly1305 authentication tag. |
+//!
+//! All Base64 values use the standard alphabet with padding.
+//!
+//! After decryption, the payload is a UTF-8 JSON array of records.
+//! An empty store encrypts `[]`.
+//!
+//! For example, the following is a decrypted payload containing a single record:
+//!
+//! 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
