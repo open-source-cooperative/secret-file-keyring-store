@@ -17,10 +17,6 @@
 //! After decryption, the payload is a UTF-8 JSON array of records.
 //! An empty store encrypts `[]`.
 //!
-//! For example, the following is a decrypted payload containing a single record:
-//! todo!()
-//!
-//!
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
