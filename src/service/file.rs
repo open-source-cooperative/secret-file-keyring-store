@@ -38,7 +38,7 @@ use serde_with::{base64::Base64, serde_as};
 
 use crate::errors::platform_failure;
 use keyring_core::error::{Error, Result};
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 /// An encrypted credential store unlocked through a secret.
 pub(super) struct FileService {
@@ -251,16 +251,15 @@ impl FileService {
         let aad = aad(&self.salt, next_id);
 
         // Serialize records to JSON and encrypt.
-        let mut plaintext = serde_json::to_vec(records.0.as_slice()).map_err(platform_failure)?;
-        let cipher_result = self.cipher().encrypt(
+        let mut buf = Buffer::new();
+        serde_json::to_writer(&mut buf, records.0.as_slice()).map_err(platform_failure)?;
+        let ciphertext = self.cipher().encrypt(
             &XNonce::from(nonce),
             Payload {
-                msg: &plaintext,
+                msg: buf.as_slice(),
                 aad: &aad,
             },
-        );
-        plaintext.zeroize();
-        let ciphertext = cipher_result.map_err(platform_failure)?;
+        ).map_err(platform_failure)?;
 
         let envelope = Envelope {
             version: VERSION,
@@ -397,3 +396,45 @@ impl Drop for Records {
 }
 
 impl ZeroizeOnDrop for Records {}
+
+const BUFFER_CHUNK_SIZE: usize = 10240;
+
+struct Buffer{
+    buf: Zeroizing<Vec<u8>>,
+    capacity: usize,
+}
+
+impl Buffer {
+    fn new() -> Self {
+        Self {
+            buf: Zeroizing::new(Vec::with_capacity(BUFFER_CHUNK_SIZE)),
+            capacity: BUFFER_CHUNK_SIZE,
+        }
+    }
+
+    fn as_slice(&self) -> &[u8] {
+        &self.buf[..]
+    }
+
+    fn grow(&mut self) {
+        let new_capacity = self.capacity + BUFFER_CHUNK_SIZE;
+        let mut new_buf = Zeroizing::new(Vec::with_capacity(new_capacity));
+        new_buf.extend_from_slice(&self.buf[..]);
+        self.buf = new_buf;
+        self.capacity = new_capacity;
+    }
+}
+
+impl Write for Buffer {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        while self.buf.len() + buf.len() > self.capacity {
+            self.grow();
+        }
+        self.buf.extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
