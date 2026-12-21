@@ -19,10 +19,10 @@ keyring_core::set_default_store(store);
 
 ## Credentials and attributes
 
-Credentials are found by their `service` and `username` attributes. A `target`
-modifier adds a target attribute and groups newly created items into the named
-collection; otherwise items belong to the default collection. Searches span
-all collections, so an entry without a target can match multiple items.
+Credentials are found by their `service` and `username` attributes. A `target` modifier
+adds a `target` attribute and groups newly created items into the collection named by the
+target; otherwise items belong to the default collection (which is named `default`).
+Searches span all collections, so an entry without a target can match multiple items.
 Ambiguous matches return [`keyring_core::Error::Ambiguous`].
 
 The `label` modifier sets a new item's label; its default is

@@ -5,7 +5,7 @@ homepage = "https://github.com/open-source-cooperative/keyring-rs/wiki/Keyring"
 keywords = ["encryption", "credential-store", "keyring"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/open-source-cooperative/secret-file-keyring-store.git"
-rust-version = "1.88"
+rust-version = "1.89"
 exclude = [".github/"]
 readme = "README.md"
 name = "secret-file-keyring-store"
@@ -13,16 +13,17 @@ version = "1.0.0"
 edition = "2024"
 
 [dependencies]
-hkdf = "0.12"
-sha2 = "0.10"
 chacha20poly1305 = "0.11"
+hkdf = "0.13"
+keyring-core = "1"
+rand = "0.10"
+rustix = { version = "1", features = ["fs"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 serde_with = { version = "3", features = ["base64"] }
+sha2 = "0.11"
 tempfile = "3"
-rustix = { version = "1", features = ["fs"] }
-rand = "0.10"
-keyring-core = "1"
+zeroize = { version = "1", features = ["zeroize_derive"] }
 
 [dev-dependencies]
 fastrand = "2"
@@ -32,7 +33,7 @@ sscanf = "0.5"
 # Used only by examples/flatpak.rs. ashpd 0.14 requires Rust 1.89, above this
 # crate's rust-version, so stay on 0.13 until the MSRV moves.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-ashpd = { version = "0.13", default-features = false, features = ["secret", "tokio"] }
+ashpd = { version = "0.14", default-features = false, features = ["secret", "tokio"] }
 tokio = { version = "1", features = ["macros", "rt"] }
 
 [lints.rust]

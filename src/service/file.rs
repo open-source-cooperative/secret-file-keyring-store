@@ -18,6 +18,7 @@
 //! An empty store encrypts `[]`.
 //!
 //! For example, the following is a decrypted payload containing a single record:
+//! todo!()
 //!
 //!
 use std::collections::HashMap;
@@ -41,6 +42,7 @@ use serde_with::{base64::Base64, serde_as};
 
 use crate::errors::platform_failure;
 use keyring_core::error::{Error, Result};
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 /// An encrypted credential store unlocked through a secret.
 pub(super) struct FileService {
@@ -77,7 +79,7 @@ impl FileService {
             Some(envelope) => {
                 store.decrypt(&envelope)?;
             }
-            None => store.save(&[], 0)?,
+            None => store.save(&Records(Vec::new()), 0)?,
         }
 
         Ok(store)
@@ -87,6 +89,7 @@ impl FileService {
         let _lock = lock(&self.lock_file, FlockOperation::LockShared)?;
         let (_, records) = self.load()?;
         Ok(records
+            .0
             .iter()
             .filter(|r| {
                 attributes
@@ -110,7 +113,7 @@ impl FileService {
         envelope.next_id = id
             .checked_add(1)
             .ok_or_else(|| Error::BadStoreFormat("Record IDs exhausted".into()))?;
-        records.push(Record {
+        records.0.push(Record {
             secret: secret.to_vec(),
             id,
             label: label.to_string(),
@@ -131,10 +134,17 @@ impl FileService {
             ));
         }
         let (envelope, mut records) = self.load()?;
-        if !records.iter().any(|r| r.collection == collection) {
+        if !records.0.iter().any(|r| r.collection == collection) {
             return Err(Error::NoEntry);
         }
-        records.retain(|r| r.collection != collection);
+        records.0.retain_mut(|r| {
+            if r.collection == collection {
+                r.secret.zeroize();
+                false
+            } else {
+                true
+            }
+        });
         self.save(&records, envelope.next_id)
     }
 
@@ -150,7 +160,8 @@ impl FileService {
         let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
         let (envelope, mut records) = self.load()?;
         let index = position(&records, id)?;
-        records[index].secret = secret.to_vec();
+        records.0[index].secret.zeroize();
+        records.0[index].secret = secret.to_vec();
         self.save(&records, envelope.next_id)
     }
 
@@ -158,7 +169,7 @@ impl FileService {
     pub(super) fn get_secret(&self, id: u64) -> Result<Vec<u8>> {
         let _lock = lock(&self.lock_file, FlockOperation::LockShared)?;
         let (_, records) = self.load()?;
-        let item = &records[position(&records, id)?];
+        let item = &records.0[position(&records, id)?];
         Ok(item.secret.clone())
     }
 
@@ -166,7 +177,7 @@ impl FileService {
     pub(super) fn get_attributes(&self, id: u64) -> Result<HashMap<String, String>> {
         let _lock = lock(&self.lock_file, FlockOperation::LockShared)?;
         let (_, records) = self.load()?;
-        let item = &records[position(&records, id)?];
+        let item = &records.0[position(&records, id)?];
         Ok(item.attributes.clone())
     }
 
@@ -179,7 +190,7 @@ impl FileService {
         let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
         let (envelope, mut records) = self.load()?;
         let index = position(&records, id)?;
-        let item = &mut records[index];
+        let item = &mut records.0[index];
         for (k, v) in attributes {
             item.attributes.insert(k.to_string(), v.to_string());
         }
@@ -190,7 +201,9 @@ impl FileService {
     pub(super) fn delete(&self, id: u64) -> Result<()> {
         let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
         let (envelope, mut records) = self.load()?;
-        records.remove(position(&records, id)?);
+        let idx = position(&records, id)?;
+        records.0[idx].secret.zeroize();
+        records.0.swap_remove(idx);
         self.save(&records, envelope.next_id)
     }
 
@@ -198,7 +211,7 @@ impl FileService {
     pub(super) fn get_label(&self, id: u64) -> Result<String> {
         let _lock = lock(&self.lock_file, FlockOperation::LockShared)?;
         let (_, records) = self.load()?;
-        let item = &records[position(&records, id)?];
+        let item = &records.0[position(&records, id)?];
         Ok(item.label.clone())
     }
 
@@ -207,7 +220,7 @@ impl FileService {
         let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
         let (envelope, mut records) = self.load()?;
         let index = position(&records, id)?;
-        records[index].label = label.to_string();
+        records.0[index].label = label.to_string();
         self.save(&records, envelope.next_id)
     }
 
@@ -215,12 +228,12 @@ impl FileService {
         XChaCha20Poly1305::new(&self.key.into())
     }
 
-    fn decrypt(&self, envelope: &Envelope) -> Result<Vec<Record>> {
+    fn decrypt(&self, envelope: &Envelope) -> Result<Records> {
         if envelope.salt != self.salt {
             return Err(Error::BadStoreFormat("Store salt changed".into()));
         }
 
-        let plaintext = self
+        let mut plaintext = self
             .cipher()
             .decrypt(
                 &XNonce::from(envelope.nonce),
@@ -230,26 +243,28 @@ impl FileService {
                 },
             )
             .map_err(|_| Error::BadStoreFormat("Wrong secret or corrupted store".into()))?;
-
-        serde_json::from_slice(&plaintext).map_err(|err| Error::BadStoreFormat(err.to_string()))
+        let rec_vec = serde_json::from_slice::<Vec<Record>>(&plaintext);
+        plaintext.zeroize();
+        Ok(Records(
+            rec_vec.map_err(|err| Error::BadStoreFormat(err.to_string()))?,
+        ))
     }
 
-    fn save(&self, records: &[Record], next_id: u64) -> Result<()> {
+    fn save(&self, records: &Records, next_id: u64) -> Result<()> {
         let nonce = random::<NONCE_LEN>()?;
         let aad = aad(&self.salt, next_id);
 
         // Serialize records to JSON and encrypt.
-        let plaintext = serde_json::to_vec(records).map_err(platform_failure)?;
-        let ciphertext = self
-            .cipher()
-            .encrypt(
-                &XNonce::from(nonce),
-                Payload {
-                    msg: &plaintext,
-                    aad: &aad,
-                },
-            )
-            .map_err(platform_failure)?;
+        let mut plaintext = serde_json::to_vec(records.0.as_slice()).map_err(platform_failure)?;
+        let cipher_result = self.cipher().encrypt(
+            &XNonce::from(nonce),
+            Payload {
+                msg: &plaintext,
+                aad: &aad,
+            },
+        );
+        plaintext.zeroize();
+        let ciphertext = cipher_result.map_err(platform_failure)?;
 
         let envelope = Envelope {
             version: VERSION,
@@ -274,7 +289,7 @@ impl FileService {
         Ok(())
     }
 
-    fn load(&self) -> Result<(Envelope, Vec<Record>)> {
+    fn load(&self) -> Result<(Envelope, Records)> {
         let envelope = read_envelope(&self.keyring_file)?
             .ok_or_else(|| Error::BadStoreFormat("Store file disappeared".into()))?;
         let records = self.decrypt(&envelope)?;
@@ -309,8 +324,9 @@ fn read_envelope(keyring_file: &Path) -> Result<Option<Envelope>> {
     Ok(Some(envelope))
 }
 
-fn position(records: &[Record], id: u64) -> Result<usize> {
+fn position(records: &Records, id: u64) -> Result<usize> {
     records
+        .0
         .iter()
         .position(|r| r.id == id)
         .ok_or(Error::NoEntry)
@@ -370,3 +386,18 @@ struct Record {
     collection: String,
     attributes: HashMap<String, String>,
 }
+
+/// The decrypted records from a secret file.
+///
+/// These records are always a secret, so they zeroize on drop
+struct Records(Vec<Record>);
+
+impl Drop for Records {
+    fn drop(&mut self) {
+        for rec in &mut self.0 {
+            rec.secret.zeroize();
+        }
+    }
+}
+
+impl ZeroizeOnDrop for Records {}
