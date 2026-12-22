@@ -23,6 +23,8 @@ The same secret must be supplied every time the file is opened. See the [docs fo
 
 The [flatpak example](examples/flatpak.rs) in this crate shows how to get the secret from the Secret portal and keep the keyring file in the app's private data directory. See [its README](examples/flatpak/README.md) for how to build and run it as a Flatpak.
 
+The [`leakcheck` example](examples/leakcheck.rs) checks freed heap blocks for known secrets and their Base85 encodings during file-store operations. See its header comment for instructions.
+
 ## Changelog
 
 See the [release history on GitHub](https://github.com/open-source-cooperative/secret-file-keyring-store/releases) for full details.
