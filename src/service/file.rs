@@ -134,7 +134,7 @@ impl FileService {
         if !records.iter().any(|r| r.collection == collection) {
             return Err(Error::NoEntry);
         }
-        records.retain_mut(|r| r.collection != collection);
+        records.retain(|r| r.collection != collection);
         self.save(&records, envelope.next_id)
     }
 
