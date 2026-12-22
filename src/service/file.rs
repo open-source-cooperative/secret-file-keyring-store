@@ -233,7 +233,7 @@ impl FileService {
             .map_err(|_| Error::BadStoreFormat("Wrong secret or corrupted store".into()))?;
         let rec_vec = serde_json::from_slice::<Vec<Record>>(&plaintext);
         plaintext.zeroize();
-        Ok(rec_vec.map_err(|err| Error::BadStoreFormat(err.to_string()))?)
+        rec_vec.map_err(|err| Error::BadStoreFormat(err.to_string()))
     }
 
     fn save(&self, records: &Records, next_id: u64) -> Result<()> {
@@ -243,13 +243,16 @@ impl FileService {
         // Serialize records to JSON and encrypt.
         let mut buf = Buffer::new();
         serde_json::to_writer(&mut buf, &records).map_err(platform_failure)?;
-        let ciphertext = self.cipher().encrypt(
-            &XNonce::from(nonce),
-            Payload {
-                msg: buf.as_slice(),
-                aad: &aad,
-            },
-        ).map_err(platform_failure)?;
+        let ciphertext = self
+            .cipher()
+            .encrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: buf.as_slice(),
+                    aad: &aad,
+                },
+            )
+            .map_err(platform_failure)?;
 
         let envelope = Envelope {
             version: VERSION,
@@ -409,7 +412,7 @@ struct Record {
 /// The decrypted records from a secret file.
 type Records = Vec<Record>;
 
-struct Buffer{
+struct Buffer {
     buf: Zeroizing<Vec<u8>>,
     chunk_size: usize,
 }
