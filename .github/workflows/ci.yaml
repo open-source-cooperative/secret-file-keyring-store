@@ -21,6 +21,8 @@ jobs:
         platform:
           - ubuntu-latest
           - ubuntu-24.04-arm
+          - windows-latest
+          - macos-latest
 
     runs-on:
       - ${{ matrix.platform }}

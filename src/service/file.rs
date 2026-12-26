@@ -21,10 +21,9 @@
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
-
-use rustix::fs::{FlockOperation, flock};
 
 use rand::TryRng;
 use rand::rngs::SysRng;
@@ -55,7 +54,7 @@ impl FileService {
         let mut lock_file = keyring_file.as_os_str().to_os_string();
         lock_file.push(".lock");
         let lock_file = PathBuf::from(lock_file);
-        let _lock = lock(&lock_file, FlockOperation::LockExclusive)?;
+        let _lock = lock(&lock_file, false)?;
 
         let keyring_file = keyring_file.to_path_buf();
         let existing = read_envelope(&keyring_file)?;
@@ -84,7 +83,7 @@ impl FileService {
     }
 
     pub(super) fn find_matching_items(&self, attributes: &HashMap<&str, &str>) -> Result<Vec<u64>> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockShared)?;
+        let _lock = lock(&self.lock_file, true)?;
         let (_, records) = self.load()?;
         Ok(records
             .iter()
@@ -104,7 +103,7 @@ impl FileService {
         attributes: HashMap<&str, &str>,
         secret: &[u8],
     ) -> Result<()> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
+        let _lock = lock(&self.lock_file, false)?;
         let (mut envelope, mut records) = self.load()?;
         let id = envelope.next_id;
         envelope.next_id = id
@@ -124,7 +123,7 @@ impl FileService {
     }
 
     pub(super) fn delete_collection(&self, collection: &str) -> Result<()> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
+        let _lock = lock(&self.lock_file, false)?;
         if collection.eq("default") {
             return Err(Error::NotSupportedByStore(
                 "You cannot delete the default collection".to_string(),
@@ -140,14 +139,14 @@ impl FileService {
 
     /// Given an item's ID, ensure it exists
     pub(super) fn ensure_exists(&self, id: u64) -> Result<()> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockShared)?;
+        let _lock = lock(&self.lock_file, true)?;
         let (_, records) = self.load()?;
         position(&records, id).map(|_| ())
     }
 
     /// Given an item's ID, set its secret.
     pub(super) fn set_secret(&self, id: u64, secret: &[u8]) -> Result<()> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
+        let _lock = lock(&self.lock_file, false)?;
         let (envelope, mut records) = self.load()?;
         let index = position(&records, id)?;
         records[index].secret = Secret::new(secret);
@@ -156,7 +155,7 @@ impl FileService {
 
     /// Given an existing item's ID, retrieve its secret.
     pub(super) fn get_secret(&self, id: u64) -> Result<Vec<u8>> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockShared)?;
+        let _lock = lock(&self.lock_file, true)?;
         let (_, records) = self.load()?;
         let item = &records[position(&records, id)?];
         Ok(item.secret.to_vec())
@@ -164,7 +163,7 @@ impl FileService {
 
     /// Given an existing item's ID, retrieve its attributes.
     pub(super) fn get_attributes(&self, id: u64) -> Result<HashMap<String, String>> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockShared)?;
+        let _lock = lock(&self.lock_file, true)?;
         let (_, records) = self.load()?;
         let item = &records[position(&records, id)?];
         Ok(item.attributes.clone())
@@ -176,7 +175,7 @@ impl FileService {
         id: u64,
         attributes: &HashMap<&str, &str>,
     ) -> Result<()> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
+        let _lock = lock(&self.lock_file, false)?;
         let (envelope, mut records) = self.load()?;
         let index = position(&records, id)?;
         let item = &mut records[index];
@@ -188,7 +187,7 @@ impl FileService {
 
     // Given an existing item's ID, delete it.
     pub(super) fn delete(&self, id: u64) -> Result<()> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
+        let _lock = lock(&self.lock_file, false)?;
         let (envelope, mut records) = self.load()?;
         let idx = position(&records, id)?;
         records.swap_remove(idx);
@@ -197,7 +196,7 @@ impl FileService {
 
     // Given an existing item's ID, return its label.
     pub(super) fn get_label(&self, id: u64) -> Result<String> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockShared)?;
+        let _lock = lock(&self.lock_file, true)?;
         let (_, records) = self.load()?;
         let item = &records[position(&records, id)?];
         Ok(item.label.clone())
@@ -205,7 +204,7 @@ impl FileService {
 
     // Given an existing item's ID, set its label.
     pub(super) fn set_label(&self, id: u64, label: &str) -> Result<()> {
-        let _lock = lock(&self.lock_file, FlockOperation::LockExclusive)?;
+        let _lock = lock(&self.lock_file, false)?;
         let (envelope, mut records) = self.load()?;
         let index = position(&records, id)?;
         records[index].label = label.to_string();
@@ -285,16 +284,17 @@ impl FileService {
     }
 }
 
-fn lock(lock_file: &Path, operation: FlockOperation) -> Result<File> {
-    let file = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .mode(0o600)
-        .open(lock_file)
-        .map_err(platform_failure)?;
-    flock(&file, operation).map_err(platform_failure)?;
+fn lock(lock_file: &Path, shared: bool) -> Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true).write(true).create(true).truncate(false);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let file = options.open(lock_file).map_err(platform_failure)?;
+    if shared {
+        file.lock_shared().map_err(platform_failure)?;
+    } else {
+        file.lock().map_err(platform_failure)?;
+    }
     Ok(file)
 }
 
